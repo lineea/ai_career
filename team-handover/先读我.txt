@@ -1,0 +1,56 @@
+AI 职业发展平台 · 团队交付包
+整理日期：2026-12-22
+
+========================================
+一、包内有什么
+========================================
+career-platform/                     项目源码（后端 FastAPI + 前端 Vue3 + 部署配置 + 测试脚本 + 文档）
+  career-platform/README.md          项目说明：功能清单、目录结构、本地启动、环境变量（先看这个）
+  career-platform/docs/server.md     服务器登录、目录布局、常用运维、更新部署、数据库备份
+  career-platform/docs/api.md        34 个接口清单与权限速查
+  career-platform/docs/dev-spec/     开发文档（用浏览器打开 career-platform-dev-spec.html）
+  career-platform/docs/assessment/   初版工程量评估报告（浏览器打开 html）
+交付清单.md                          交付物总览 + 演示账号 + 本地三步启动
+ssh/whj.pem                          服务器 SSH 私钥
+ssh/app.env                          服务器 /opt/career/app/.env 备份（SECRET_KEY、DeepSeek API Key 等）
+
+========================================
+二、在线地址与演示账号
+========================================
+站点：      http://115.159.95.61:8080
+接口文档：  http://115.159.95.61:8080/api/docs
+健康检查：  http://115.159.95.61:8080/api/health
+
+教师  teacher@demo.local / teacher123   （张老师）
+学生  student@demo.local / student123   （李同学，人工智能，大三）
+学生  wang@demo.local    / student123   （王同学，软件工程，大四）
+
+========================================
+三、服务器登录
+========================================
+IP：115.159.95.61   端口：22   用户名：ubuntu（不是 root，需要 sudo）
+认证：SSH 私钥 ssh/whj.pem（密码登录已关闭）
+
+Windows PowerShell / CMD：
+  ssh -i "解压后的路径\ssh\whj.pem" ubuntu@115.159.95.61
+
+如果报 "UNPROTECTED PRIVATE KEY FILE / permissions are too open"：
+  Windows： icacls "解压后的路径\ssh\whj.pem" /inheritance:r /grant:r "$($env:USERNAME):R"
+  Linux/macOS： chmod 600 whj.pem
+
+首次连接会问 yes/no，输入 yes 回车。
+登录后常用命令：
+  sudo systemctl status career --no-pager      # 后端服务状态
+  sudo systemctl restart career                # 重启后端
+  sudo journalctl -u career -n 100 --no-pager  # 最近日志
+  curl -s http://127.0.0.1:8001/api/health     # 后端健康检查
+更多见 career-platform/docs/server.md
+
+========================================
+四、安全提醒（重要）
+========================================
+ssh/ 目录里是敏感文件（私钥 + API Key），只发给项目队友本人：
+  - 不要上传网盘公开分享，不要发到群里
+  - 不要把本压缩包直接发给老师或放进演示 PPT
+  - 如果本压缩包可能外传，请先删掉 ssh/ 目录再发
+  - 项目结束后建议：重置 DeepSeek API Key，并在腾讯云控制台更换服务器密钥对

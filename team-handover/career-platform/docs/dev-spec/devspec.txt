@@ -1,0 +1,1736 @@
+AI 职业发展平台 · 开发文档 v2.2（直连模型 API · 2C2G）
+Development Specification v2.2 / 审查修订版
+AI 职业发展与面试指导平台
+2 核 2G · 腾讯云 115.159.95.61 · 无域名 — 单进程后端 + SQLite + 直连大模型 API，23 天交付
+服务器
+115.159.95.61（腾讯云）
+访问方式
+http://IP:8080
+AI 接入
+直连模型 API（非平台）
+版本
+v2.2 / 2026-12-17
+目录
+00
+本次审查修正
+01
+原文功能对照
+02
+前置准备 D0
+03
+硬件账本
+04
+为什么不用平台
+05
+新架构
+06
+技术栈
+07
+数据模型
+08
+AI 能力设计
+09
+简历与批量导出
+10
+接口契约
+11
+前端与带宽
+12
+部署 Runbook
+13
+资源与性能
+14
+开发进程
+15
+测试计划
+16
+风险与降级
+17
+交付物与答辩
+v2.2 根据你提供的新信息修订了三件事：
+AI 层从"扣子平台"改为"直连大模型 API"
+（不再需要平台账号，三个 Prompt 写成三个函数）；
+补上服务器接入与连通性验证
+；
+修掉了导出包无鉴权的安全问题
+。另外这一版把后端实现细节写细了，因为后端由你们自己写。
+00
+本次审查修正
+编号
+问题
+修正
+S1
+扣子平台不可用
+：你打开的是 Trae（AI 编程工具），不是扣子。Trae 不提供 Bot / 工作流 API 供后端调用
+AI 层改为
+直连大模型 API
+（DeepSeek 等），三个 Prompt 写成三个 Python 函数，无需额外平台账号与实名审核。见第 08 章
+S2
+导出包无鉴权
+：v2.1 把 ZIP 放在
+/downloads/
+静态目录，任何人猜到文件名即可下载学生简历
+改为
+GET /api/teacher/export/{task_id}/download
+，走 JWT 鉴权 +
+FileResponse
+；Nginx 去掉静态目录映射
+S3
+缺少服务器接入信息与连通性验收
+新增第 02 章，含 IP、SSH 说明、腾讯云安全组、5 条连通性验证
+S4
+缺少前置数据准备，D8 会卡住
+新增 36 条技能种子清单与 20 条 JD 的生成办法
+S5
+简历"1 页"控制只说了要做，没说怎么做
+补前端 A4 容器高度测量的具体实现（794 × 1123 px）
+S6
+面试上下文方案（原计划每 3 轮压缩摘要）
+已取消
+：实测
+deepseek-flash
+上下文 1M token，直接传全量历史即可，去掉
+context_note
+字段与压缩逻辑
+S7
+技术细节错误：Python 3.11 与 Ubuntu 自带版本不符、
+libgdk-pixbuf2.0-0
+在 24.04 已改名
+改为"系统自带 3.10 / 3.12 均可"，补包名差异说明
+S8
+后端由你们自己写，但文档缺"照着写"的粒度
+补目录结构、requirements、技能对齐伪代码、SQLite 连接管理
+仍然成立的两个判断
+① 砍
+视频面试
+是对的，原文写的是"电话面试
+或
+视频面试"，语音即满足。
+②
+用 IP 直连
+是唯一可行方式，因为腾讯云对未备案域名会拦 80/443，而你没有域名。
+01
+原文功能对照
+这张表逐条回答"原文要的东西，我们做了没有"。答辩时把它放上去，能挡掉一半质疑。
+原文
+要求
+覆盖
+实现方式 / 裁剪理由
+1
+支持每个师生注册
+完整
+邮箱 + 密码 + JWT，学生 / 教师两种角色
+2
+企业需求录入，老师、在校生、校友均可录入
+部分
+教师端录入完整。学生 / 校友录入不做，理由：多角色录入需内容审核与权限体系，多约 3 人日；课设阶段岗位由教师集中维护。
+说辞："先跑通教师录入 → 学生匹配主链路，多角色录入属运营侧扩展"
+3
+AI 分析企业需求，抽取所需技能
+完整
+直连模型 API 抽取 + 本地技能对齐 + 人工校正，带"原文依据"
+4
+同学对已掌握技能自评
+完整
+36 条扁平技能，1–5 级 + 一句证据
+5
+AI 生成简历，可编辑，1 页 A4（最多 1.5 页）
+完整
+模型生成要点 + 单套模板 + 浏览器打印；A4 容器高度测量控制页数
+6
+模拟面试，专业 + 非专业，多轮；非纯文字，支持电话
+或
+视频
+完整
+语音电话面试
+：TTS 朗读提问，学生语音作答（浏览器识别转文字），8–10 轮含追问。不做视频，因原文为"或"关系
+7
+按企业对人才的
+时间、技能
+要求推荐学生，生成针对性简历，供老师批量下载
+完整
+教师端推荐列表（匹配度排序）+ 勾选批量生成 PDF + ZIP 下载；时间要求通过
+start_date
+/
+duration
+参与算分
+8
+最好能吸引大一、大二同学用起来
+部分
+通过"设目标岗位 → 看差距 → 知道学什么"实现。不做打卡、成长任务等运营功能
+A1
+电脑、手机均能操作
+完整
+响应式 H5，移动端优先，9 个页面做手机适配
+A2
+发布到外网
+完整
+http://115.159.95.61:8080
+公网可访问
+A3
+10 个以上真人用户 + 使用记录与证据
+完整
+集中试用一次完成；
+audit_logs
+导出 CSV（姓名 + 操作 + 时间）
+A4
+宣传视频 / PPT / 三份文档
+完整
+见第 17 章
+02
+前置准备 D0
+这一章要在正式开发前完成，否则 D8 一定会卡住。全部做完约半天。
+2.1 服务器接入（已实测通过）
+项
+实测结果
+公网 IP
+115.159.95.61
+（腾讯云轻量）
+访问地址
+http://115.159.95.61:8080
+（已从外网 curl 验证返回 200，约 33 ms）
+SSH 登录
+ubuntu@115.159.95.61
++
+whj.pem
+可登录，且 sudo 免密
+系统
+Ubuntu 24.04.4 LTS，内核 6.8.0
+CPU / 内存
+2 核 / 1.9 GiB；
+已有 1.9 G swap
+（已被用掉约 500 M，说明内存确实紧）
+磁盘
+50 G，已用 11 G，
+可用 37 G
+已装工具
+Python 3.12.3、git、curl、docker 已装；
+nginx、sqlite3 未装
+（需 apt 安装）
+安全组
+已放行
+22
+与
+8080
+；
+80
+不通（符合预期，未备案）
+重要：这台机器不是空的，已被另一个项目占用
+服务器上有一个
+whale
+用户在跑另一套服务：
+/opt/whale-chan/astrbot
+（AstrBot）+ QQ 进程 + 一个监听
+443
+的
+phone/bridge.py
+，合计占用约
+590 MB 内存
+。
+对我们的影响：① 443 被占，本来也不用；② 可用内存只剩约
+1.3 GB
+，我们的栈约 470 MB，能跑但
+没有余量
+；③
+绝对不要动
+whale
+用户的进程和目录
+，也不要
+pkill python
+之类的通配命令。
+2.2 连通性验证（5 条，全部已通过）
+序
+验证项
+结果
+1
+SSH 能登录
+通过
+ubuntu@
+登录成功，
+sudo -n true
+免密
+2
+配置符合预期
+通过
+2 核 / 1.9 G / 37 G 可用
+3
+系统版本
+通过
+Ubuntu 24.04 → 用 24.04 的包名（
+libgdk-pixbuf-2.0-0
+）
+4
+8080 未被占用
+通过
+端口空闲
+5
+外网能访问 8080
+通过
+临时起
+http.server 8080
+，外网 curl 返回
+HTTP 200
+D0 全部通过，可以直接进入 P0。唯一要注意的是上面那条——
+这是台共享机器，别碰
+whale
+的东西
+。
+进度记录 · P0 已完成
+已上线并实测：
+http://115.159.95.61:8080
+返回占位页，页面内
+/api/health
+显示"正常（0.1.0）"、AI 模式
+live
+。nginx 监听 8080，uvicorn 监听 127.0.0.1:8001（systemd 托管，实测 RSS 约 49 MB），
+whale
+的 443 服务未受影响。
+进度记录 · P1 已完成
+后端
+：11 张表已建（
+schema.sql
+，SQLite 开 WAL + busy_timeout）；注册 / 登录 / JWT / 角色依赖；
+/api/me
+读写；技能字典与自评；岗位列表（搜索 + 分页 + 上下架过滤）、详情、新建、编辑。
+数据
+：36 条技能（4 类）+ 20 条 JD（DeepSeek 生成，覆盖算法 / 后端 / 前端 / 数据分析 / 产品运营各 4 条）+ 两个演示账号（
+teacher@demo.local
+/
+teacher123
+、
+student@demo.local
+/
+student123
+）。
+前端
+：Vue 3 + Vite + vue-router（hash 模式）手写轻量组件，含登录注册、岗位广场、岗位详情（可设为目标岗位）、教师岗位管理（新建 / 编辑 / 上下架）。构建产物 gzip 后约 46 KB，远低于 300 KB 预算。
+实测
+：
+scripts/api_smoke.py
+15 项接口检查全过；浏览器验证学生端登录 → 搜索 → 详情 → 设目标岗位，教师端登录 → 新建岗位 → 下架，全部通过。
+进度记录 · P2 已完成
+AI 解析
+：
+ai/client.py
+（OpenAI SDK 兼容 DeepSeek，40 s 超时、1 次重试、JSON 模式）、
+ai/prompts.py
+（JD 解析 Prompt）、
+ai/functions.py
+（
+parse_jd
+，含
+AI_MODE=mock
+预置结果兜底）。
+技能对齐
+：
+services/align.py
+三级漏斗 —— 名称 / 别名精确命中 → 包含匹配（取最长键，避免 JavaScript 被 Java 抢先）→ 编辑距离 ≤2 → 未识别。
+接口
+：
+POST /api/ai/jd-parse
+（只返回候选，不写库）+
+PUT /api/jobs/{id}/skills
+（教师确认后落库，覆盖式保存）。
+前端
+：教师编辑页新增「技能要求」卡片 —— AI 解析按钮、可编辑技能行（必备 / 权重 / 删除）、手动添加下拉、未识别词展示、保存。
+实测
+：岗位 1 解析 1.56 s，对齐 9 个技能（4 个精确、3 个包含命中如「模型微调」← 指令微调）、未识别 4 个；浏览器实测岗位 20 解析出 8 个对齐 + 6 个未识别并成功保存。技能字典由 36 条扩到
+50 条
+（新增「AI 与算法」「产品与运营」两类 14 条，提升对齐率）。
+进度记录 · P3（简历部分）已完成
+后端
+：项目经历 CRUD（
+/api/experiences
+）；简历保存 / 读取 / 更新（
+/api/resumes
+，仅本人可见，他人访问返回 404）；
+ai/functions.py
+新增
+write_resume
+（含 mock 兜底）+
+POST /api/ai/resume-draft
+。
+前端
+：
+/profile
+我的档案（基本信息、50 项技能 1–5 级自评 + 证据、项目/实习经历增删改）；
+/resume
+简历工坊（选目标岗位 → AI 生成要点 → 编辑简介与要点 → A4 预览 → 自动测量页数 + 自动精简 → 打印 / 导出 PDF → 保存）。
+页数控制
+：A4 预览为 794×1123 px，内容区 1033 px；实时测量
+scrollHeight
+得到页数，超过 1 页时可一键“自动精简”（删要点最多 6 轮）；打印用
+@page { size: A4; margin: 12mm 14mm }
+，打印时隐藏导航与编辑区。
+实测
+：简历要点生成约 4 s，输出符合“动词开头 + ≤32 字”约束；浏览器实测我的档案（Python 5 级高亮、2 条经历）→ 简历工坊（预览显示“当前约 1 页”）→ AI 生成要点（约 3 s 更新简介与要点）→ 保存成功。
+进度记录 · P3（面试部分）已完成
+AI 面试官
+：
+ai/client.py
+新增
+chat_text
+（多轮纯文本）；
+ai/prompts.py
+新增
+INTERVIEW_SYSTEM
+（阶段与题量、追问规则、
+<reply>/<meta>
+输出格式、适合朗读）；
+ai/functions.py
+新增
+interview_reply
+（含 mock 预置题库）与
+_extract_json
+（容错解析带
+```json
+围栏的 meta）。
+接口
+：
+POST /api/interview/start
+（建档 + 首题）、
+POST /api/interview/turn
+（落库回答 → 调模型 → 存下一题与 eval，最多 8 轮）、
+POST /api/interview/finish
+（聚合各轮 eval 生成四维评分 + 原话证据 + 模板化建议，幂等）、
+GET /api/interview/{id}/report
+。
+前端
+：
+/interview/:jobId
+面试间（气泡对话、TTS 朗读开关、
+SpeechRecognition
+语音作答、不支持自动提示切打字、进度 n/8、结束面试）；
+/report/:id
+评分报告（综合得分、维度进度条 + 原话引用、改进建议）；岗位详情页新增“开始模拟面试”“去写简历”入口。
+实测
+：单轮响应 0.7–2.5 s；面试官能引用候选人简历与岗位要求出题（如“你的经历偏后端，这个岗位做 NLP，接触过 PyTorch 吗”），并会针对答非所问追问；浏览器实测开始 → 作答 → 追问 → 结束 → 报告页（综合得分、维度条、建议）全流程通过。
+进度记录 · P4 已完成
+匹配算分
+：
+services/match.py
+——
+0.60×技能覆盖 + 0.25×熟练度 + 0.15×条件符合度
+（0~100）；条件符合度按年级与实习时长、招聘截止日计算；差距清单带“被多少岗位要求”的热度。
+接口
+：
+GET /api/match/{job_id}
+（学生）；
+GET /api/teacher/recommend/{job_id}
+（全部学生按匹配分排序）；
+POST /api/teacher/export
++
+GET /api/teacher/export/{task_id}
++
+GET .../download
+（鉴权下载 ZIP）；
+GET /api/audit-logs
+（CSV，带 BOM）。
+批量导出
+：
+services/resume_pdf.py
+简历 HTML 模板（禁用 flex/grid，Noto Sans CJK SC）；
+services/export.py
+内存任务表 + 后台线程，
+严格串行
+渲染，超 1 页自动删要点（最多 3 轮），单次上限 20 人，产物保留 1 小时；服务器装 WeasyPrint 70 + pango/cairo + fonts-noto-cjk。
+前端
+：岗位详情新增“我的匹配度”卡片（分数、三维占比、缺口标签 + 必备标记）；教师端
+/teacher/recommend/:jobId
+推荐页（学生卡片、勾选、批量导出、进度、下载 ZIP 用 fetch+blob 带 JWT）；岗位管理页新增“推荐”入口与“导出使用记录 CSV”。
+实测
+：李同学对岗位 1 匹配 55.5 分（命中 3/8，覆盖 36%、熟练度 88%、条件 80%）；王同学 48.1 分；批量导出 2 人约 2 秒，ZIP 内 2 份 PDF 均为
+1 页
+（pypdf 校验）；未登录下载返回 401；浏览器验证学生匹配卡片与教师推荐/导出全流程通过。
+进度记录 · P5（移动端）已完成
+不做独立手机端（APP / 小程序），沿用响应式 H5。用无头 Edge 在
+390×844 视口
+实测：教师岗位管理页 4 个按钮（推荐 / 查看 / 编辑 / 下架）各 78 px 可见、无横向溢出；学生岗位广场导航三项完整显示、无溢出；岗位详情（含匹配度卡片）无溢出。
+修复两处手机端问题：① 教师岗位卡片的操作按钮行改为可换行（原来在窄屏会挤）；② 顶栏在 ≤600 px 时改为两行（第一行品牌 + 用户，第二行导航），避免导航被挤到只剩半截。审计日志与批量导出入口在手机端同样可用。
+2.3 账号与密钥
+需要什么
+去哪拿
+用途
+大模型 API Key
+DeepSeek 开放平台（已实测可用，余额 24.97 元）
+三个 AI 功能都靠它；可用模型
+deepseek-flash
+/
+deepseek-v4-pro
+充值
+同上
+课设全程预计 5–20 元（详见 8.5 成本估算）
+Git 仓库
+Gitee / GitHub 私有库
+两人协作，主干每日合
+不需要扣子账号，也不需要 Trae 账号参与开发——Trae 只是写代码的工具，和后端运行时不发生关系。
+2.4 种子数据（最容易被拖延的一步）
+"JD 先随便搞一下"是可以的，但不能空着，否则匹配与推荐全是空转。建议这样准备：
+技能字典 36 条
+分类
+条目
+编程语言
+Python、Java、C++、C#、JavaScript、TypeScript、Go、SQL
+框架与前端
+Vue、React、Spring Boot、Django、Flask、FastAPI、Node.js、小程序开发
+数据与工具
+MySQL、PostgreSQL、Redis、Linux、Git、Docker、Excel、Power BI、数据分析、爬虫
+通用能力
+沟通表达、团队协作、项目管理、文档写作、英语读写、抗压能力、学习能力、逻辑思维
+每条配 2–4 个别名，比如 Python 配
+python3
+、
+py
+；JavaScript 配
+js
+、
+ES6
+。这份别名表直接决定后面技能对齐的准确率。
+岗位 JD 20 条
+不用去爬。直接用模型生成草稿再人工改一遍，比手写快十倍：
+请生成 20 条 AI / 软件开发方向的实习岗位 JD，用于测试一个招聘解析系统。
+要求：
+- 覆盖 5 个方向：算法、后端、前端、数据分析、产品/运营，各 4 条；
+- 每条 300~500 字，包含：岗位职责 3~5 条、任职要求 4~6 条、加分项 1~3 条、实习时长与到岗时间；
+- 技能描述要具体（写出 Python、MySQL、PyTorch 这类名词），不要泛泛而谈；
+- 5 条故意混入非技术黑话（如“抗压能力强”“有责任心”），用于测试系统能否过滤。
+输出为 JSON 数组，每条含 title / company / city / salary / jd_text。
+生成后人工改掉明显不合理的地方（薪资、公司名），20 条总耗时约 1 小时。
+03
+硬件账本
+配置
+判定
+对开发的直接约束
+2 核
+够用
+uvicorn 单 worker；不在服务器上跑前端构建或大批量 pip 安装
+2 GB
+紧张
+可跑一个 Python 进程 + Nginx + SQLite（约 470 MB），
+跑不了任何"平台"
+；批量导出必须串行
+4 Mbps
+瓶颈
+约 512 KB/s；首屏压到 300 KB 内；ZIP 下载会占满带宽几秒
+50 GB SSD
+充裕
+代码 + 库 + 中文字体（约 200 MB）+ 产物 + 备份，一年不到 10 GB
+无域名 / 无备案
+受限
+80 / 443 在腾讯云对未备案域名会拦，只能是
+IP:8080
++ HTTP
+04
+为什么不用平台
+这一节保留完整账目，它是"技术总结报告"里最有价值的一段。
+自建 Supabase：9 个容器，约 2.6 GB
+postgres 300–600 MB
+realtime 100–200 MB（Elixir BEAM 启动即占）
+kong 80–150 MB
+gotrue / postgrest / meta 各 50–100 MB
+studio 50–100 MB（Next.js）
+storage-api + imgproxy 100–180 MB
+自建 Dify：8 个容器，约 2.8 GB
+api 300–500 MB（LangChain 全量）
+worker 300–500 MB（同代码再跑一份）
+postgres 200–400 MB
+向量库 200–400 MB（本项目用不上）
+web 150–250 MB
+sandbox / redis / nginx 200–350 MB
+结论
+这 6.6 GB 里
+没有一兆是"AI 需要"的
+——模型跑在别人服务器上。全是
+平台形态
+的开销：每个容器一份运行时、每个服务一个数据库、每个界面一个 Node 进程。
+2 GB 的机器上这笔交易不成立。
+图 1  两种方案的内存占用对比
+虚线为服务器容量，旧方案需要它的三倍多
+05
+新架构
+flowchart TB
+U["学生 / 教师
+手机 · 电脑浏览器"]
+subgraph SRV["腾讯云 2C2G · 115.159.95.61"]
+NG["Nginx :8080
+HTTP · gzip · 静态托管"]
+FE["前端 dist
+Vue3 按需构建"]
+API["FastAPI 单进程
+uvicorn 1 worker :8001"]
+WK["批量渲染
+WeasyPrint 串行"]
+DB[("SQLite · WAL
+app.db")]
+FS["本地磁盘
+uploads / exports"]
+end
+LLM["大模型 API
+DeepSeek / 通义 / 豆包"]
+U -- "HTTP 8080" --> NG
+NG --> FE
+NG -- /api --> API
+API --> DB
+API --> FS
+API --> WK
+WK --> FS
+API -- "HTTPS" --> LLM
+图 2  v2.2 架构：服务器两个常驻进程，AI 是一次 HTTP 调用，不引入任何平台
+相比 v2.1，这一版去掉了"扣子平台"这个中间层。三个 AI 功能变成三次
+POST
+请求——少一个依赖、少一次注册审核、也少一个可能挂掉的环节。
+5.1 一次请求怎么走
+前端
+POST /api/ai/jd-parse
+，带 JWT 与
+job_id
+。
+FastAPI 校验 JWT 与角色，从 SQLite 读出 JD 文本。
+组装 Prompt，调模型 API，拿到 JSON（约 3–8 秒）。
+本地技能对齐
+：同义词精确匹配 → 编辑距离 ≤ 2 模糊匹配 → 都不中标记为新词。
+写
+job_skills
+与
+audit_logs
+，返回技能列表与"未识别词"。
+第 4 步是本项目唯一自己写的算法，也是答辩最值得讲的一段——不依赖平台，纯 Python，约 30 行。
+06
+技术栈
+层
+选型
+说明
+系统
+Ubuntu 22.04 / 24.04
+系统源装 Nginx 与 Python3，不装 Docker
+Python
+系统自带版本（22.04 是 3.10，24.04 是 3.12）
+两个都能跑，不要特意换版本，省事
+Web 服务器
+Nginx（监听 8080）
+静态 + 反代 + gzip + 强缓存，约 15 MB
+后端
+FastAPI + Uvicorn
+单 worker；
+python-jose
+签 JWT，
+passlib[bcrypt]
+存密码
+ORM
+SQLModel
+一套模型同时当表结构与出入参
+数据库
+SQLite（WAL）
+单文件零运维，备份即复制
+模型调用
+openai
+SDK（兼容模式）
+DeepSeek / 通义 / 豆包都支持，只改
+base_url
+与
+model
+前端
+Vue 3 + Vite + Element Plus（按需）
+本地构建
+，服务器只收
+dist
+PDF 批量
+WeasyPrint
+依赖 pango/cairo + 中文字体，单份峰值约 150 MB
+语音
+浏览器 Web Speech API
+TTS 朗读 + ASR 识别；打字为兜底
+进程守护
+systemd
+开机自启、崩溃重启、
+MemoryMax=800M
+requirements.txt
+fastapi
+uvicorn[standard]
+sqlmodel
+passlib[bcrypt]
+python-jose[cryptography]
+python-multipart
+httpx
+openai
+weasyprint
+后端目录结构
+backend/
+├── main.py                 # 应用入口、路由挂载、静态文件
+├── core/
+│   ├── config.py           # 环境变量读取
+│   ├── db.py               # SQLite 连接 + WAL
+│   └── security.py         # 密码哈希、JWT、依赖注入
+├── models.py               # 11 张表的 SQLModel 定义
+├── schemas.py              # 请求 / 响应体
+├── routers/
+│   ├── auth.py  jobs.py  skills.py  experiences.py
+│   ├── resumes.py  interview.py  match.py  teacher.py
+├── ai/
+│   ├── client.py           # 模型 API 封装（超时 / 重试 / 计费日志）
+│   ├── prompts.py          # 三份 Prompt 常量
+│   └── functions.py        # parse_jd / write_resume / interview_turn
+├── services/
+│   ├── align.py            # 技能对齐算法
+│   ├── resume_pdf.py       # WeasyPrint 渲染
+│   └── export.py           # 批量导出任务
+├── templates/
+│   └── resume.html         # 简历模板（禁用 flex/grid）
+└── schema.sql              # 建表脚本
+07
+数据模型
+erDiagram
+users ||--o{ jobs : "教师录入"
+users ||--o{ student_skills : "自评"
+users ||--o{ experiences : "项目经历"
+users ||--o{ resumes : "简历"
+users ||--o{ interviews : "面试"
+users }o--o| jobs : "目标岗位"
+skills ||--o{ job_skills : "被要求"
+skills ||--o{ student_skills : "被掌握"
+jobs ||--o{ job_skills : "要求"
+jobs ||--o{ resumes : "针对岗位"
+interviews ||--o{ interview_turns : "对话轮次"
+interviews ||--o| interview_reports : "评分报告"
+图 3  11 张表（用户与档案合并，省一层 join）
+create table users (
+id            integer primary key autoincrement,
+email         text not null unique,
+password_hash text not null,
+role          text not null default 'student',
+name          text,
+student_no    text,
+major         text,
+grade         integer,
+intro         text,
+target_job_id integer,
+created_at    text not null default (datetime('now'))
+);
+create table skills (
+id       integer primary key autoincrement,
+name     text not null unique,
+category text not null,
+aliases  text default '[]'          -- JSON 数组字符串
+);
+create table jobs (
+id         integer primary key autoincrement,
+title      text not null,
+company    text,
+city       text,
+salary     text,
+jd_text    text not null,
+start_date text,                    -- 期望到岗 2026-03
+duration   text,                    -- 实习时长 3个月 / 6个月
+deadline   text,                    -- 招聘截止
+status     text not null default 'open',
+created_by integer references users(id),
+created_at text not null default (datetime('now'))
+);
+create table job_skills (
+job_id   integer references jobs(id) on delete cascade,
+skill_id integer references skills(id),
+weight   real not null default 0.5,
+is_must  integer not null default 0,
+evidence text,
+primary key (job_id, skill_id)
+);
+create table student_skills (
+student_id integer references users(id) on delete cascade,
+skill_id   integer references skills(id),
+level      integer not null check (level between 1 and 5),
+evidence   text,
+primary key (student_id, skill_id)
+);
+create table experiences (
+id         integer primary key autoincrement,
+student_id integer references users(id) on delete cascade,
+type       text not null default 'project',
+title      text not null,
+role       text,
+period     text,
+bullets    text default '[]',
+sort_order integer default 0
+);
+create table resumes (
+id         integer primary key autoincrement,
+student_id integer references users(id) on delete cascade,
+job_id     integer references jobs(id),
+template   text default 'classic',
+content    text not null,           -- JSON
+page_count real,
+updated_at text default (datetime('now'))
+);
+create table interviews (
+id            integer primary key autoincrement,
+student_id    integer references users(id) on delete cascade,
+job_id        integer references jobs(id),
+mode          text default 'voice',
+status        text default 'ongoing',
+started_at    text default (datetime('now')),
+ended_at      text
+);
+create table interview_turns (
+id           integer primary key autoincrement,
+interview_id integer references interviews(id) on delete cascade,
+seq          integer not null,
+role         text not null,
+content      text not null,
+eval         text
+);
+create table interview_reports (
+interview_id integer primary key references interviews(id) on delete cascade,
+scores       text not null,
+evidence     text not null,
+suggestions  text not null,
+created_at   text default (datetime('now'))
+);
+create table audit_logs (
+id         integer primary key autoincrement,
+actor_id   integer,
+action     text not null,
+target     text,
+payload    text,
+created_at text default (datetime('now'))
+);
+SQLite 连接管理（要照这个写，否则会出锁）
+# core/db.py
+engine = create_engine(
+"sqlite:///./data/app.db",
+connect_args={"check_same_thread": False, "timeout": 15},
+pool_pre_ping=True,
+)
+@event.listens_for(engine, "connect")
+def _set_pragma(dbapi_conn, _):
+cur = dbapi_conn.cursor()
+cur.execute("PRAGMA journal_mode=WAL;")
+cur.execute("PRAGMA foreign_keys=ON;")
+cur.execute("PRAGMA busy_timeout=15000;")   # 写冲突时等 15 秒，不要立刻报错
+cur.close()
+def get_db():
+with Session(engine) as session:
+yield session
+三个 PRAGMA 缺一不可：
+WAL
+让读写不互斥，
+busy_timeout
+让并发写排队而不是直接抛
+database is locked
+。
+08
+AI 能力设计
+不接平台，直接调模型。全部代码约 200 行，集中在
+ai/
+目录。
+8.1 三个函数
+函数
+输入
+输出
+parse_jd(text)
+JD 原文
+硬技能 / 软技能数组（含权重与原文依据）+ 时间与学历要求
+write_resume(profile, job)
+学生档案 + 岗位技能
+一句话简介 + 每段经历 1–2 条要点（≤32 字）
+interview_turn(history, profile, answer)
+上下文 + 简历 + 本轮回答
+下一句提问 + 阶段 + 本轮评价
+8.2 客户端封装
+# ai/client.py
+from openai import OpenAI
+from core.config import settings
+client = OpenAI(
+api_key=settings.LLM_API_KEY,
+base_url="https://api.deepseek.com",     # 换供应商只改这一行
+timeout=20.0,
+max_retries=1,
+)
+def chat_json(system: str, user: str) -> dict:
+"""要求模型返回 JSON，失败重试一次，再失败抛业务异常"""
+resp = client.chat.completions.create(
+model="deepseek-flash",      # 实测可用：deepseek-flash / deepseek-v4-pro
+messages=[{"role": "system", "content": system},
+{"role": "user", "content": user}],
+temperature=0.2,
+response_format={"type": "json_object"},   # 支持则用，不支持就靠 Prompt
+)
+return json.loads(resp.choices[0].message.content)
+8.3 三份 Prompt 的要点
+JD 解析
+你是招聘信息结构化解析器。只输出 JSON，不要任何解释或前后缀。
+规则：
+1. 只抽取原文中明确出现的技能或要求，禁止补充你认为“应该有”的技能；
+2. 技能名用行业通用写法（Python、MySQL、React），不用中文别名；
+3. 权重 0~1：出现在“岗位职责”核心句的给 0.8 以上，出现在“加分项”的给 0.4 以下；
+4. evidence 必须是原文片段，不超过 30 字；
+5. 若原文未提及到岗时间或实习时长，字段返回 null，不要猜测；
+6. “抗压能力强”“有责任心”这类话术归入 soft_skills，不要放进 hard_skills。
+输出格式：
+{"hard_skills":[{"name":"","weight":0.9,"is_must":true,"evidence":""}],
+"soft_skills":[{"name":"","weight":0.5,"evidence":""}],
+"experience":{"years_min":1},
+"education":{"degree":"本科"},
+"timing":{"start_date":null,"duration":null}}
+简历要点
+【硬性规则】
+- 每条 bullet 以动词开头（负责 / 搭建 / 优化 / 实现 / 主导）；
+- 每条不超过 32 个汉字，超过就拆成两条；
+- 至少一半 bullet 含数字（人数、耗时、提升比例、数据量）；
+- 不得编造原文没有的公司、奖项、数据；
+- 与目标岗位技能无关的经历，返回空 bullets。
+输出：{"summary":"不超过40字","experiences":[{"ref_id":"","bullets":[]}]}
+面试官
+你是一场技术面试的面试官，风格专业但不咄咄逼人。
+阶段与题量：intro 1 题 / tech 4 题 / project 2 题 / behavior 1 题。
+规则：
+- 一次只问一个问题，等对方回答后再问下一个；
+- 若回答空泛（少于 30 字或没有具体例子），追问一次，追问不超过 2 层；
+- 不要连续两题问同一个技能；
+- 输出要适合朗读：不用列表、不用 Markdown、句子短。
+每轮严格按此格式输出：
+你要说的话
+{"stage":"tech","q_no":3,"is_followup":false,
+"eval":{"dimension":"专业深度","score":3,"evidence":"候选人原话片段"}}
+用标签包裹而不是纯 JSON，是因为面试的话要
+给人看也要被朗读
+，混在 JSON 里既难读也容易被 TTS 念出符号。后端用正则拆两个标签即可，容错性远好于强求 JSON。
+8.4 上下文管理：不做压缩
+deepseek-flash
+的上下文窗口是
+1M token
+，而一场 10 轮面试的全部对话加起来不到 2 万 token——差着两个数量级。所以
+不需要任何压缩策略
+，直接把全部历史传给模型即可。
+每次请求的 messages =
+[system_prompt]
++ 本场面试的完整问答历史（从 interview_turns 按 seq 读出）
++ 本轮候选人回答
+这样实现最简单，也彻底避免"摘要丢信息导致追问失准"的问题。上下文长度按场次算（最多 8–10 轮），不会随时间累积。
+前提：模型确实支持长上下文。若中途换用上下文较短的模型（如 32K），再补摘要机制也不迟——但那不是现在的需求。
+8.5 成本估算
+动作
+Token 量
+单次成本
+解析一条 JD
+约 2 000
+< 0.01 元
+生成一份简历
+约 2 500
+< 0.01 元
+一场 10 轮面试
+约 20 000
+约 0.03 元
+10 用户 × 5 场全流程
+约 1 000 000
+约 2–20 元
+成本可以忽略。真正要注意的是
+延迟
+：一次解析 3–8 秒，接口超时要设 20 秒，Nginx 的
+proxy_read_timeout
+要设到 180 秒。
+09
+简历与批量导出
+9.1 单份简历：四步
+取数
+：按"与目标岗位相关度"排序，取技能前 8、经历前 2 段。
+写要点
+：模型只生成文字，不碰版式。
+渲染
+：固定 HTML + 固定 CSS，浏览器打印 A4。
+页数控制
+：测量后超页就删最低权重 bullet，重排最多 2 次。
+页数怎么测（具体做法）
+/* A4 在 96dpi 下是 794 × 1123 px，减去上下页边距 12mm(≈45px) */
+.resume-page {
+width: 794px;
+height: 1033px;      /* 1123 - 45*2 */
+overflow: hidden;
+position: relative;
+}
+/* 内层内容不设高度，用于测量真实高度 */
+.resume-body { width: 100%; }
+const body = document.querySelector('.resume-body');
+const overflow = body.scrollHeight > 1033;
+const pages = Math.ceil(body.scrollHeight / 1033);
+if (overflow && trimCount < 2) {
+removeLowestWeightBullet();   // 删掉权重最低的一条
+trimCount++;
+await nextTick();             // 重新测量
+}
+把
+pages
+存进
+resumes.page_count
+，既用于展示，也用于测试报告里的数据。
+9.2 批量导出
+sequenceDiagram
+participant T as 教师浏览器
+participant API as FastAPI
+participant DB as SQLite
+participant WP as WeasyPrint
+participant FS as exports/
+T->>API: 选岗位 → 勾选 8 名学生 → 发起导出
+API->>DB: 建任务 status=pending
+API-->>T: 立即返回 task_id
+loop 逐个学生（严格串行）
+API->>DB: 读档案 + 技能 + 岗位
+API->>WP: 渲染 HTML 为 PDF
+WP-->>API: bytes
+API->>FS: 写入 exports/task_id/姓名.pdf
+end
+API->>FS: 打包 zip
+API->>DB: status=done
+T->>API: 轮询进度
+API-->>T: 8/8 完成
+T->>API: GET download（带 JWT）
+API-->>T: FileResponse 流式返回
+图 4  批量导出时序（串行渲染 + 鉴权下载）
+设计点
+做法
+原因
+并发数
+严格串行，一次一份
+单份峰值约 150 MB，并发两份逼近 700 MB
+单次上限
+最多 20 人
+20 × 3 秒 ≈ 1 分钟，可接受
+异步方式
+内存字典 +
+threading.Thread
+不引入 Celery / Redis
+失败处理
+单个失败跳过并记录，不中断整批
+某学生缺经历不该拖垮全部
+下载鉴权
+GET /api/teacher/export/{task_id}/download
++ JWT + 角色校验
+v2.1 用静态目录，任何人猜到文件名就能下载学生简历
+清理
+任务与 ZIP 保留 1 小时后删除
+避免磁盘增长
+9.3 两套渲染怎么保持一致
+硬约束：简历模板禁用 flex / grid
+WeasyPrint 对 flex / grid 支持有限，且不同版本行为不同。模板里只用
+block
+、
+inline-block
+、
+float
+、
+table
+。这条只影响简历模板，不影响其他页面。
+违反它，批量下载的 PDF 一定和预览不一样。
+@page { size: A4; margin: 12mm 14mm; }
+.resume        { font-size: 10.5pt; line-height: 1.5; color: #1b1a17; }
+.resume__head  { border-bottom: 1px solid #c9c4ba; padding-bottom: 6px; margin-bottom: 10px; }
+.resume__sec   { margin-bottom: 9px; break-inside: avoid; }
+.resume__row   { overflow: hidden; }
+.resume__left  { float: left; font-weight: 600; }
+.resume__right { float: right; color: #6b6660; font-size: 9.5pt; }
+.resume__tags span { display: inline-block; margin: 0 6px 4px 0; }
+9.4 服务端依赖
+# Ubuntu 22.04
+apt install -y libpango-1.0-0 libpangocairo-1.0-0 libcairo2 \
+libgdk-pixbuf2.0-0 libffi-dev fonts-noto-cjk
+# Ubuntu 24.04 的包名变了，用这个
+apt install -y libpango-1.0-0 libpangocairo-1.0-0 libcairo2 \
+libgdk-pixbuf-2.0-0 libffi-dev fonts-noto-cjk
+# 中文字体必装，否则 PDF 里全是方框
+fc-list :lang=zh | head -3     # 装完用这条确认
+降级路径
+WeasyPrint 装不上（pango 版本冲突常见）就退到
+导出 ZIP 内含每人的 HTML
+：老师解压后逐个打开 Ctrl+P。体验差些但功能在，答辩可说"支持批量导出，当前为 HTML 包，PDF 渲染为可选增强"。
+10
+接口契约
+共
+30 个
+接口。除注册登录外均需
+Authorization: Bearer <jwt>
+。
+方法
+路径
+职责
+角色
+POST
+/api/auth/register
+注册，返回 JWT
+公开
+POST
+/api/auth/login
+登录，返回 JWT
+公开
+GET
+/api/me
+当前用户档案
+登录
+PATCH
+/api/me
+改姓名 / 专业 / 目标岗位
+登录
+GET
+/api/skills
+技能字典（36 条）
+登录
+GET
+/api/me/skills
+我的自评
+学生
+PUT
+/api/me/skills
+批量覆盖自评
+学生
+GET
+/api/experiences
+我的经历
+学生
+POST
+/api/experiences
+新增经历
+学生
+PATCH
+/api/experiences/{id}
+修改经历
+学生
+DELETE
+/api/experiences/{id}
+删除经历
+学生
+GET
+/api/jobs
+岗位列表（分页 + 搜索 + 城市）
+登录
+GET
+/api/jobs/{id}
+详情 + 技能要求 + 时间要求
+登录
+POST
+/api/jobs
+新建岗位
+教师
+PATCH
+/api/jobs/{id}
+编辑 / 上下架
+教师
+POST
+/api/ai/jd-parse
+解析 JD → 技能对齐 → 返回候选
+教师
+PUT
+/api/jobs/{id}/skills
+校正后的技能落库
+教师
+POST
+/api/ai/resume-draft
+生成简历要点
+学生
+POST
+/api/resumes
+保存简历（含页数）
+学生
+GET
+/api/resumes/{id}
+读取简历
+学生
+PUT
+/api/resumes/{id}
+覆盖保存
+学生
+POST
+/api/interview/start
+建会话 → 取第一题
+学生
+POST
+/api/interview/turn
+落库该轮 → 取下一题
+学生
+POST
+/api/interview/finish
+汇总 eval → 生成报告
+学生
+GET
+/api/interview/{id}/report
+读取报告
+学生
+GET
+/api/match/{job_id}
+我的匹配度 + 差距
+学生
+GET
+/api/teacher/recommend/{job_id}
+按匹配度排序的学生列表
+教师
+POST
+/api/teacher/export
+发起批量导出，返回 task_id
+教师
+GET
+/api/teacher/export/{task_id}
+查询进度
+教师
+GET
+/api/teacher/export/{task_id}/download
+鉴权下载 ZIP
+教师
+GET
+/api/audit-logs
+导出使用记录 CSV
+教师
+技能对齐算法（照这个写）
+def align(name: str, db) -> tuple[int | None, str]:
+"""返回 (skill_id, 匹配方式)；None 表示未识别"""
+key = name.strip().lower()
+# 1 名称或别名精确命中
+for s in db.exec(select(Skill)).all():
+if key == s.name.lower() or key in [a.lower() for a in json.loads(s.aliases)]:
+return s.id, "exact"
+# 2 编辑距离兜底（只对长度 ≥4 的名称做，避免误配）
+if len(key) >= 4:
+cand = [(levenshtein(key, s.name.lower()), s) for s in all_skills]
+dist, skill = min(cand, key=lambda x: x[0])
+if dist <= 2:
+return skill.id, "fuzzy"
+# 3 未识别，返回给前端让教师确认
+return None, "unmatched"
+精确匹配的命中率一般在 70% 左右，加上编辑距离能到 85%。剩下的进入"未识别"清单由教师确认，确认后写回
+skills.aliases
+——系统会越用越准，这个"自学习"的闭环是答辩的好材料。
+匹配算分
+score = 0.60 * 技能覆盖      # Σ命中硬技能权重 / Σ全部硬技能权重
++ 0.25 * 熟练度匹配    # level>=4 满分，3 记 0.6，
+11
+前端与带宽
+11.1 路由
+路由
+角色
+内容
+人日
+/login
+/register
+公开
+邮箱密码 + 角色选择
+0.5
+/
+学生
+目标岗位、匹配度、待办
+0.5
+/profile
+学生
+技能自评 + 经历增删改
+1.5
+/jobs
+/jobs/:id
+学生
+列表、详情、差距清单
+1.5
+/resume
+学生
+生成、编辑、A4 预览、打印
+2.5
+/interview/:jobId
+学生
+面试间：对话、TTS、语音作答
+2.5
+/report/:id
+学生
+四维评分、证据、建议
+1.0
+/teacher/jobs
+教师
+岗位列表 + 新建 + 解析 + 校正
+2.0
+/teacher/recommend/:jobId
+教师
+推荐列表 + 勾选导出 + 进度
+2.0
+11.2 4 Mbps 下的体积预算
+资源
+预算（gzip）
+做法
+首屏 JS
+≤ 180 KB
+Element Plus 按需引入；路由懒加载；不引 lodash / moment 全量
+首屏 CSS
+≤ 40 KB
+不用 UI 框架全量样式
+字体
+0
+系统字体栈
+图片
+≤ 80 KB
+图标内联 SVG
+合计
+≤ 300 KB
+约 0.6 秒传输
+// vite.config.ts —— 按需引入 Element Plus
+import Components from 'unplugin-vue-components/vite'
+import { ElementPlusResolver } from 'unplugin-vue-components/resolvers'
+plugins: [vue(), Components({ resolvers: [ElementPlusResolver()] })]
+最重要的一条
+前端在自己电脑上
+npm run build
+，只把
+dist
+用 scp 传上去。
+2G 内存在服务器上跑 Vite 构建会被直接 OOM 杀掉。这个坑几乎每个用低配服务器的人都会踩一次。
+12
+部署 Runbook
+没有域名，没有备案
+腾讯云对未备案域名的 80 / 443 会拦。统一走
+http://115.159.95.61:8080
+，不配 HTTPS、不装 certbot。代价是地址栏显示"不安全"，微信内置浏览器可能限制访问——
+演示用系统浏览器，别用微信打开
+。
+12.1 系统初始化
+这台机器上
+swap 已经存在
+（
+/swap.img
+，1.9 G），所以下面注释掉了创建 swap 那三行，不用重复做。另外
+docker
+已装但我们不用它，也不要去动它。
+timedatectl set-timezone Asia/Shanghai
+apt update && apt install -y nginx python3-venv python3-pip sqlite3
+# 防火墙：22 + 8080（安全组已放行，这里再确认一次）
+sudo ufw allow 22/tcp && sudo ufw allow 8080/tcp
+sudo ufw --force enable
+# 交换分区：已有 /swap.img，跳过
+# fallocate -l 2G /swapfile && chmod 600 /swapfile
+# mkswap /swapfile && swapon /swapfile
+# echo '/swapfile none swap sw 0 0' >> /etc/fstab
+# 建运行账号（不要直接用 ubuntu 跑服务）
+sudo adduser --disabled-password --gecos '' career
+sudo mkdir -p /opt/career/{app,data,uploads,exports,backup,frontend}
+sudo chown -R career:career /opt/career
+12.2 后端
+apt install -y libpango-1.0-0 libpangocairo-1.0-0 libcairo2 \
+libgdk-pixbuf-2.0-0 libffi-dev fonts-noto-cjk
+python3 -m venv /opt/career/venv
+# 实测：默认 PyPI 源在这台机器上会卡住，用清华镜像，几十秒装完
+/opt/career/venv/bin/pip install --no-cache-dir \
+-i https://pypi.tuna.tsinghua.edu.cn/simple -r requirements.txt
+# /etc/systemd/system/career.service
+[Unit]
+Description=career api
+After=network.target
+[Service]
+User=career
+WorkingDirectory=/opt/career/app
+Environment="PATH=/opt/career/venv/bin"
+Environment="TZ=Asia/Shanghai"
+Environment="SECRET_KEY=换成随机串"
+Environment="LLM_API_KEY=sk-xxx"
+Environment="AI_MODE=live"
+ExecStart=/opt/career/venv/bin/uvicorn main:app --host 127.0.0.1 --port 8001 --workers 1
+Restart=always
+RestartSec=3
+MemoryMax=800M
+[Install]
+WantedBy=multi-user.target
+systemctl daemon-reload && systemctl enable --now career
+systemctl status career
+12.3 Nginx（8080，无 SSL）
+server {
+listen 8080;
+server_name _;
+root /opt/career/frontend;
+index index.html;
+client_max_body_size 10m;
+location / { try_files $uri $uri/ /index.html; }
+location /api/ {
+proxy_pass http://127.0.0.1:8001;
+proxy_set_header Host $host;
+proxy_set_header X-Real-IP $remote_addr;
+proxy_read_timeout 180s;   # 批量导出可能到 1 分钟
+}
+}
+没有
+/downloads/
+这个静态目录了——导出文件统一走
+/api/teacher/export/.../download
+，由后端鉴权后流式返回。
+rm -f /etc/nginx/sites-enabled/default
+nginx -t && systemctl reload nginx
+12.4 备份
+0 3 * * * sqlite3 /opt/career/data/app.db ".backup '/opt/career/backup/app-$(date +\%F).db'"
+0 4 * * * find /opt/career/backup -name '*.db' -mtime +7 -delete
+0 4 * * * find /opt/career/exports -name '*.zip' -mmin +120 -delete
+0 5 * * 0 tar czf /opt/career/backup/uploads-$(date +\%F).tar.gz /opt/career/uploads
+# 恢复演练（每周试一次，别等出事才试）
+# systemctl stop career
+# cp /opt/career/backup/app-2026-12-20.db /opt/career/data/app.db
+# systemctl start career
+12.5 排障速查
+现象
+先看哪里
+外网打不开
+腾讯云控制台安全组是否放行 8080 → 再看
+ufw status
+502 Bad Gateway
+systemctl status career
+→
+journalctl -u career -n 100
+进程被莫名杀掉
+dmesg | grep -i oom
+；确认 OOM 就降批量上限或加 swap
+PDF 中文是方框
+fc-list :lang=zh
+为空 → 装
+fonts-noto-cjk
+数据库报 locked
+缺少
+busy_timeout
+PRAGMA
+AI 一直超时
+用 curl 直连模型 API，区分网络问题还是代码问题
+13
+资源与性能
+图 5  常驻内存构成（约 465 MB）
+批量导出峰值再加约 150 MB，总计约 620 MB，仍在 2 GB 内
+指标
+目标
+依据
+首屏可见（4G）
+≤ 2.0 s
+300 KB ÷ 512 KB/s
+普通接口 P95
+≤ 200 ms
+SQLite 本地查询
+AI 解析返回
+≤ 10 s
+模型推理 3–8 秒 + 对齐
+面试单轮响应
+≤ 5 s
+一次补全 + 正则解析
+批量导出 8 份
+≤ 40 s
+串行 3 秒/份 + 打包
+并发在线
+10–20 人
+单进程 + SQLite
+三条保命规矩：
+不在服务器上构建；swap 已有 1.9 G（别删）；systemd 设
+MemoryMax=800M
+。
+按实测余量算一遍
+服务器总内存 1.9 GiB，已被
+whale
+的服务占掉约 590 MB，
+实际可用约 1.3 GB
+。我们的栈常驻 465 MB + 批量导出峰值 150 MB ≈ 620 MB，
+放得下，但余量只剩约 700 MB
+。
+所以：批量导出不要同时开两个任务；面试与导出尽量错开；一旦
+dmesg | grep -i oom
+出现记录，先把批量上限从 20 降到 10。
+14
+开发进程
+23 天，两人并行。
+D0 前置准备不计入 23 天
+，要在正式开工前完成。
+gantt
+title 23 天开发进程（两人并行）
+dateFormat YYYY-MM-DD
+axisFormat %m/%d
+todayMarker off
+section 成员A 前端
+工程初始化与骨架     :a1, 2026-12-18, 2d
+登录注册页           :a2, after a1, 1d
+岗位列表与录入页     :a3, after a2, 2d
+技能自评与经历管理   :a4, after a3, 2d
+技能校正卡片         :a5, after a4, 2d
+简历模板与打印       :a6, after a5, 2d
+面试间与语音         :a7, after a6, 3d
+评分报告页           :a8, after a7, 1d
+教师推荐与导出页     :a9, after a8, 2d
+移动适配与异常态     :a10, after a9, 2d
+演示走查与录屏       :a11, after a10, 1d
+section 成员B 后端
+服务器初始化与swap   :b1, 2026-12-18, 1d
+FastAPI骨架与systemd :b2, after b1, 1d
+Nginx部署上线        :b3, after b2, 1d
+建表与种子数据       :b4, after b3, 1d
+认证与JWT            :b5, after b4, 1d
+岗位CRUD与时间字段   :b6, after b5, 1d
+解析与技能对齐       :b7, after b6, 3d
+简历要点与WeasyPrint :b8, after b7, 3d
+面试接口与报告       :b9, after b8, 3d
+推荐与批量导出       :b10, after b9, 2d
+匹配算分与日志       :b11, after b10, 1d
+备份监控与压测       :b12, after b11, 1d
+文档与用户数据       :b13, after b12, 1d
+图 6  开发进程（以启动日为基准，可整体平移）
+14.1 阶段与门禁
+阶段
+天
+关键任务
+门禁（做不到不进下一阶段）
+P0
+D1–D3
+系统初始化、swap、FastAPI 骨架、Nginx 8080、前端壳
+手机 4G 打开
+http://IP:8080
+能注册成功
+P1
+D4–D7
+建表与种子、JWT、岗位 CRUD、登录页与岗位页
+教师能建岗位；学生看不到教师入口
+P2
+D8–D10
+JD 解析、技能对齐、校正卡片、技能自评
+真 JD 解析出 ≥5 技能，≥3 个对齐成功
+P3
+D11–D15
+简历要点、模板打印、面试间、评分报告
+连打 5 份都是 1 页；跑完 8 轮面试出报告
+P4
+D16–D18
+教师推荐列表、批量导出 ZIP、匹配算分
+勾选 5 人导出的 ZIP 能下载解压，每份 1 页
+P5
+D19–D21
+移动端适配、异常态、全链路走查
+手机 4G 下 3 分钟演示不断链
+P6
+D22–D23
+10 人试用、视频、三份文档、PPT、预演
+10 个真实账号可登录，日志可导出
+两个必须盯住的点：
+P0 部署不可压缩，第一天没上线就是有隐藏问题；P3 的简历打印容易拖，D13 还打不出干净的一页就把内容配额砍半（1 段经历 × 2 条要点）。
+14.2 分工
+阶段
+成员 A（前端与产品）
+成员 B（后端与 AI）
+P0
+工程初始化、页面骨架、上线验证
+服务器、systemd、Nginx
+P1
+登录页、岗位页
+建表、JWT、岗位 CRUD
+P2
+自评页、校正卡片
+解析 Prompt、技能对齐
+P3
+简历模板、面试间、语音
+简历接口、面试上下文、报告
+P4
+推荐页、导出进度 UI
+推荐接口、WeasyPrint 批量渲染
+P5
+移动适配、异常态
+匹配、日志、压测
+P6
+视频、PPT、演示脚本
+技术报告、测试报告、用户数据
+三条纪律：
+接口先定
+（30 个接口的出入参在 D4 写死，前端照此 Mock）；
+主干每日合
+；
+每天 15 分钟同步
+。
+15
+测试计划
+编号
+用例
+预期
+类型
+T01
+注册学生账号
+返回 JWT，users 新增一条
+功能
+T02
+学生调教师接口
+403
+权限
+T03
+教师录入含到岗时间的 JD
+保存成功，时间字段正确落库
+功能
+T04
+点击 AI 解析
+10 秒内返回 ≥5 个技能，含原文依据
+AI 效果
+T05
+删掉错误技能后确认
+job_skills 正确更新
+功能
+T06
+学生填 5 技能 + 2 经历
+保存不丢，可编辑删除
+功能
+T07
+生成简历并预览
+内容完整，1 页
+功能
+T08
+连打 5 份不同学生简历
+全部 1 页，无截断
+兼容
+T09
+完整跑 8 轮语音面试
+每轮 5 秒内出题，能引用上一轮内容
+AI 效果
+T10
+Safari 打开面试页
+提示不支持语音，切打字，功能可用
+兼容
+T11
+断开外网后点解析
+提示"AI 服务不可用"，不白屏
+异常
+T12
+手机 4G 全流程
+首屏 2 秒内，操作无卡顿
+性能
+T13
+勾选 5 人批量导出
+40 秒完成，ZIP 可下载解压，5 份各 1 页
+功能
+T14
+推荐列表排序
+匹配度降序；时间不符的排后并标注
+功能
+T15
+两套渲染一致性
+浏览器打印与 WeasyPrint 页数相同、无截断
+兼容
+T16
+未登录直接访问导出链接
+401，无法下载
+安全
+AI 效果怎么量化
+用前面准备的 20 条 JD，人工标注每条的"应抽出技能"，统计
+命中率 = 正确数 / 标注总数
+，目标 ≥ 80%。再录 3 场面试，人工打分与 AI 打分算平均偏差。
+报告里写"技能抽取命中率 82%、面试评分平均偏差 0.7 分（5 分制）"，比"系统运行良好"有说服力得多。
+16
+风险与降级
+风险
+概率
+影响
+降级方案
+8080 被安全组拦
+高
+高
+控制台 + ufw 双开放；D0 当天用手机 4G 验证
+2G 内存 OOM
+高
+中
+2G swap +
+MemoryMax
+；批量串行；不在服务器构建
+模型 API 超时或限流
+中
+中
+20 秒超时 + 1 次重试；解析结果缓存（同 JD 不重复调用）
+模型输出 JSON 不合法
+高
+中
+正则兜底 + 重试一次 + 失败给出可编辑空表
+WeasyPrint 依赖装不上
+中
+中
+退为导出 ZIP 内含 HTML
+两套渲染版式不一致
+中
+中
+模板禁用 flex/grid；T15 把关
+4Mbps 首屏卡顿
+高
+中
+首屏压到 300 KB、gzip、强缓存、懒加载
+Web Speech 不可用
+高
+低
+能力检测 + 切打字；演示统一用 Chrome
+演示当天服务挂掉
+中
+高
+全流程录屏兜底；提前一小时重启服务
+最值钱的一段代码
+后端加
+AI_MODE
+开关：
+mock
+时解析返回固定样例、面试返回预置题库。演示前若网络或 API 出问题，改环境变量重启，三十秒切换，全场流程照走。
+不到 50 行，能救一次答辩。
+17
+交付物与答辩
+17.1 交付物
+作业要求
+对应产出
+负责人
+项目精益画布
+九宫格；"不公平优势"写自有服务器 + 自研技能对齐与自学习闭环
+A
+技术总结报告
+架构图 + 为什么放弃平台（6.6GB → 470MB 的账）+ 三份 Prompt + 踩坑记录
+B
+项目测试报告
+第 15 章 16 条用例 + 技能抽取命中率 + 评分偏差
+B
+外网发布
+http://115.159.95.61:8080
+B
+10 名真实用户
+D22 集中试用 + 审计日志导出 CSV（姓名 / 操作 / 时间）
+A
+宣传视频
+D22 录屏 + 配音，2 分钟
+A
+PPT 与答辩
+D23 完成，10 分钟
+A+B
+17.2 答辩论点储备
+可能被问
+怎么答
+为什么不做视频面试？
+需求写的是"电话面试
+或
+视频面试"，我们选了语音；实时视频要多花 6–8 人日
+为什么不用扣子 / Dify 这类平台？
+服务器只有 2G，自建要 5–6GB；云端平台又多一层依赖和注册门槛。直连模型 API 反而更可控，Prompt 也是自己调的
+为什么校友不能录入岗位？
+多角色录入需要审核与权限体系，多约 3 人日；课设阶段岗位由教师集中维护
+为什么没有 HTTPS？
+没有域名也无法备案，腾讯云会拦 80/443；用 IP:8080 是当前条件下的唯一可行方式
+数据量涨了怎么办？
+SQLite 换 PostgreSQL 只改连接串；架构留了升级口
+17.3 还需要你确认的
+完整私钥文件与登录用户名。
+现在给的是被截断的公钥，无法登录。要么给
+.pem
+私钥，要么给 root 密码，并告诉我是
+ubuntu
+还是
+root
+。
+腾讯云安全组是否已放行 8080？
+这是 P0 第一件事，不放行后面全是白忙。
+模型 API 选哪家？
+DeepSeek 最便宜、OpenAI 兼容最好；通义百炼有免费额度。定了我就把
+base_url
+与
+model
+写进文档。
+两人谁做后端？
+v2.2 后端约 2 200 行，含 WeasyPrint 与批量任务。若都不熟 Python Web，P1 要留 5 天。
+下一步
+这份文档定稿后，我可以按 P0 → P1 顺序给出可运行代码：
+main.py + models.py + core/db.py + core/security.py
+（骨架跑起来）、然后
+routers/
+（30 个接口）、再
+ai/
+（三份 Prompt 与调用封装）、最后
+services/
+（技能对齐、WeasyPrint 导出）。每段都能独立验证。
+Sources / 依据
+用户提供的需求文档《AI 赋能职业发展和面试指导产品介绍》。第 01 章的功能对照逐条对应原文 8 项基本功能与 5 项提交要求。
+User-uploaded document
+DeepSeek 开放平台 API 文档（OpenAI 兼容接口、JSON 输出模式）。换供应商时只需改 base_url 与 model。
+https://platform.deepseek.com/api-docs
+WeasyPrint 文档：CSS Paged Media 支持范围与系统依赖（pango / cairo / 字体）。
+https://doc.courtbouillon.org/weasyprint/
+SQLite 官方文档：WAL 模式、busy_timeout 与在线备份命令。
+https://www.sqlite.org/wal.html
